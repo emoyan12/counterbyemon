@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>コイン／紙幣カウンター（強化版）</title>
+<style>
+  :root{ --bg:#ffffff; --card:#f8fafc; --text:#0f1724; --muted:#475569; --accent:#0ea5a4; --danger:#ef4444; }
+  html,body{height:100%;}
+  body{
+    margin:0;padding:16px;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Hiragino Kaku Gothic ProN",Meiryo,sans-serif;
+    background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+    display:flex;flex-direction:column;gap:12px;
+  }
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  h1{font-size:18px;margin:0}
+  .muted{color:var(--muted);font-size:13px}
+  .card{background:var(--card);border-radius:12px;padding:12px;box-shadow:0 6px 18px rgba(15,23,36,0.06)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+  .denomCard{display:flex;flex-direction:column;align-items:center;padding:10px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,0.5),transparent);border:1px solid #e6eef6}
+  .label{font-weight:700}
+  .count{font-size:14px;margin-top:6px;color:var(--muted)}
+  .controls{display:flex;gap:6px;margin-top:10px}
+  button.btn{padding:10px;border-radius:10px;border:1px solid rgba(15,23,36,0.06);background:white;cursor:pointer}
+  button.big{padding:14px;font-size:18px}
+  .accent{background:linear-gradient(90deg,var(--accent),#059669);color:white;border:none}
+  .danger{background:var(--danger);color:white;border:none}
+  .toolbar{display:flex;gap:8px;flex-wrap:wrap}
+  .totalArea{display:flex;justify-content:space-between;align-items:center;gap:12px}
+  .total{font-size:20px;font-weight:800}
+  .small{font-size:12px;color:var(--muted)}
+  .formRow{display:flex;gap:8px;align-items:center}
+  input[type="number"], input[type="text"]{padding:8px;border-radius:8px;border:1px solid #e2e8f0}
+  @media (max-width:640px){ body{padding:12px} .denomCard{padding:12px} .total{font-size:18px} }
+  /* make buttons large and easy to tap on mobile */
+  .tap{min-width:64px;min-height:64px;display:flex;align-items:center;justify-content:center}
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>コイン／紙幣カウンター（強化版）</h1>
+      <div class="muted small">ボタンで数える・長押しで連続カウント・音あり・CSV出力</div>
+    </div>
+    <div class="toolbar">
+      <button class="btn" id="saveBtn">保存</button>
+      <button class="btn" id="loadBtn">読み込み</button>
+      <button class="btn" id="exportBtn">CSV 出力</button>
+      <button class="btn" id="printBtn">印刷</button>
+    </div>
+  </header>
+
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div>
+        <div class="small muted">合計</div>
+        <div class="total" id="grandTotal">¥0</div>
+      </div>
+      <div style="text-align:right">
+        <div class="small muted">音</div>
+        <div style="display:flex;gap:8px;align-items:center;justify-content:flex-end">
+          <label class="small muted">オン<input type="checkbox" id="soundToggle" checked style="margin-left:6px"/></label>
+          <label class="small muted">長押しで連打<input type="checkbox" id="longpressToggle" checked style="margin-left:6px"/></label>
+        </div>
+      </div>
+    </div>
+
+    <hr style="border:none;height:12px">
+
+    <div id="denoms" class="grid"></div>
+
+    <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
+      <button id="resetBtn" class="btn danger">リセット</button>
+      <div class="small muted">保存はブラウザ localStorage に行われます。CSV を使えば外部保存できます。</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+      <div style="min-width:220px">
+        <div class="small muted">カスタム額面の追加（例: 50セント / 1000円札）</div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <input id="customLabel" placeholder="ラベル（例: 50¢ / 1000円札）" />
+          <input id="customValue" placeholder="値（数値）" type="number" />
+          <button id="addCustom" class="btn">追加</button>
+        </div>
+      </div>
+
+      <div style="min-width:200px">
+        <div class="small muted">クイック設定</div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button id="addBillBtn" class="btn">紙幣（1000/5000/10000）</button>
+          <button id="clearCustoms" class="btn">カスタム削除</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="muted small" style="text-align:center">スマホで使う場合はホーム画面に追加すると PWA 的に素早く起動できます。</footer>
+
+<script>
+(() => {
+  // default denominations (coins + notes)
+  const DEFAULTS = [
+    { id: 'c500', label: '500 円', value: 500, type: 'coin' },
+    { id: 'c100', label: '100 円', value: 100, type: 'coin' },
+    { id: 'c50',  label: '50 円',  value: 50, type: 'coin' },
+    { id: 'c10',  label: '10 円',  value: 10, type: 'coin' },
+    { id: 'c5',   label: '5 円',   value: 5, type: 'coin' },
+    { id: 'c1',   label: '1 円',   value: 1, type: 'coin' },
+    { id: 'b1000', label: '1,000 円札', value: 1000, type: 'bill' },
+    { id: 'b2000', label: '2,000 円札', value: 2000, type: 'bill' },
+    { id: 'b5000', label: '5,000 円札', value: 5000, type: 'bill' },
+    { id: 'b10000',label: '10,000 円札',value: 10000,type: 'bill' }
+  ];
+
+  const storageKey = 'enhanced_piggy_v1';
+  let denoms = [];
+
+  // sound: simple WebAudio click
+  const audioCtx = (window.AudioContext || window.webkitAudioContext) ? new (window.AudioContext || window.webkitAudioContext)() : null;
+  function playClick(){
+    if (!audioCtx) return;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'sine'; o.frequency.value = 880; // pitch
+    g.gain.value = 0.08;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + 0.06);
+  }
+
+  function formatYen(n){ return '¥' + Number(n||0).toLocaleString('ja-JP'); }
+
+  function load(){
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) { denoms = DEFAULTS.map(d=>({...d,count:0})); return; }
+    try{
+      const parsed = JSON.parse(raw);
+      // basic validation
+      if (!Array.isArray(parsed) || parsed.length === 0) throw new Error('bad');
+      denoms = parsed.map(d => ({ id:d.id||('x'+Math.random()), label:d.label||'unknown', value: Number(d.value||0), type:d.type||'coin', count: Number(d.count||0) }));
+    }catch(e){ denoms = DEFAULTS.map(d=>({...d,count:0})); }
+  }
+
+  load();
+
+  const denomsContainer = document.getElementById('denoms');
+  const grandTotalEl = document.getElementById('grandTotal');
+  const soundToggle = document.getElementById('soundToggle');
+  const longpressToggle = document.getElementById('longpressToggle');
+
+  function save(){ localStorage.setItem(storageKey, JSON.stringify(denoms)); }
+
+  function render(){
+    denomsContainer.innerHTML = '';
+    // sort by value desc
+    denoms.sort((a,b) => b.value - a.value);
+
+    denoms.forEach((d, idx) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'denomCard';
+
+      wrap.innerHTML = `
+        <div class="label">${escapeHtml(d.label)}</div>
+        <div class="count" id="count-${idx}">${d.count} 枚</div>
+        <div class="controls">
+          <button class="btn tap" data-action="dec" data-idx="${idx}">−</button>
+          <button class="btn accent tap" data-action="inc" data-idx="${idx}">＋</button>
+          <button class="btn" data-action="set" data-idx="${idx}">数値入力</button>
+          <button class="btn" data-action="del" data-idx="${idx}">削除</button>
+        </div>
+      `;
+
+      denomsContainer.appendChild(wrap);
+    });
+
+    const total = denoms.reduce((s,d)=> s + (Number(d.count||0) * Number(d.value||0)), 0);
+    grandTotalEl.textContent = formatYen(total);
+    save();
+  }
+
+  // helper to escape HTML
+  function escapeHtml(s){ return String(s).replace(/[&<>\"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"})[c]); }
+
+  // attach delegated events: support click and longpress for inc/dec
+  let longPressTimer = null;
+  let repeatInterval = null;
+  const LONG_HOLD_DELAY = 350; // ms before repeating
+  const REPEAT_INTERVAL = 100; // ms between repeats
+
+  denomsContainer.addEventListener('pointerdown', (ev) => {
+    const btn = ev.target.closest('button');
+    if (!btn) return;
+    const action = btn.getAttribute('data-action');
+    const idx = Number(btn.getAttribute('data-idx'));
+    if (action === 'inc' || action === 'dec'){
+      // immediate increment/decrement
+      if (action === 'inc') inc(idx, 1);
+      else inc(idx, -1);
+
+      // start long-press repeating if enabled
+      if (longpressToggle.checked){
+        // after delay, start repeating
+        longPressTimer = setTimeout(() => {
+          repeatInterval = setInterval(() => {
+            if (action === 'inc') inc(idx, 1);
+            else inc(idx, -1);
+          }, REPEAT_INTERVAL);
+        }, LONG_HOLD_DELAY);
+      }
+    } else if (action === 'set'){
+      const val = prompt('枚数を入力してください', String(denoms[idx].count || 0));
+      if (val === null) return;
+      const n = parseInt(val);
+      if (!isNaN(n) && n >= 0) { denoms[idx].count = n; render(); }
+    } else if (action === 'del'){
+      if (confirm(`"${denoms[idx].label}" を削除しますか？`)){
+        denoms.splice(idx,1); render();
+      }
+    }
+  });
+
+  // stop repeating on pointerup/cancel/leave
+  ['pointerup','pointercancel','pointerleave'].forEach(evName => {
+    denomsContainer.addEventListener(evName, () => {
+      if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
+      if (repeatInterval) { clearInterval(repeatInterval); repeatInterval = null; }
+    });
+  });
+
+  // support keyboard and mouse clicks (for accessibility)
+  denomsContainer.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button');
+    if (!btn) return;
+    const action = btn.getAttribute('data-action');
+    const idx = Number(btn.getAttribute('data-idx'));
+    if (action === 'inc' || action === 'dec'){
+      // handled by pointerdown too; this ensures mouse click works on some browsers
+      // do nothing here
+    }
+  });
+
+  function inc(idx, delta){
+    denoms[idx].count = Math.max(0, (Number(denoms[idx].count)||0) + delta);
+    if (soundToggle.checked) try { playClick(); } catch(e){}
+    // update single count display quickly without full render for snappiness
+    const el = document.getElementById('count-' + idx);
+    if (el) el.textContent = denoms[idx].count + ' 枚';
+    // update total
+    const total = denoms.reduce((s,d)=> s + (Number(d.count||0) * Number(d.value||0)), 0);
+    grandTotalEl.textContent = formatYen(total);
+    save();
+  }
+
+  // add custom denom
+  document.getElementById('addCustom').addEventListener('click', () => {
+    const label = document.getElementById('customLabel').value.trim();
+    const value = Number(document.getElementById('customValue').value);
+    if (!label || isNaN(value) || value <= 0){ alert('ラベルと正しい値を入力してください'); return; }
+    denoms.push({ id: 'c'+Date.now(), label, value, type: (value>=1000? 'bill':'coin'), count:0 });
+    document.getElementById('customLabel').value = '';
+    document.getElementById('customValue').value = '';
+    render();
+  });
+
+  document.getElementById('addBillBtn').addEventListener('click', () => {
+    // ensure common bills exist
+    const bills = [1000,5000,10000];
+    bills.forEach(v => {
+      if (!denoms.some(d => d.value === v)) denoms.push({ id:'b'+v, label: v.toLocaleString() + ' 円札', value:v, type:'bill', count:0 });
+    });
+    render();
+  });
+
+  document.getElementById('clearCustoms').addEventListener('click', () => {
+    if (!confirm('カスタムで追加した額面（デフォルト以外）を全て削除しますか？')) return;
+    // keep DEFAULTS values only
+    denoms = denoms.filter(d => DEFAULTS.some(def => def.value === d.value && def.label === d.label));
+    render();
+  });
+
+  document.getElementById('resetBtn').addEventListener('click', () => { if (confirm('全ての枚数を0にリセットしますか？')){ denoms.forEach(d=>d.count=0); render(); } });
+
+  // CSV export
+  document.getElementById('exportBtn').addEventListener('click', () => {
+    const rows = [['label','value','count','subtotal']];
+    denoms.forEach(d => rows.push([d.label, d.value, d.count, d.value * d.count]));
+    const csv = rows.map(r => r.map(v=> '"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\n');
+    const blob = new Blob([csv], {type:'text/csv'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'piggy_count.csv'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  });
+
+  // save/load/print
+  document.getElementById('saveBtn').addEventListener('click', () => { save(); alert('保存しました（ブラウザ localStorage）'); });
+  document.getElementById('loadBtn').addEventListener('click', () => { if (!localStorage.getItem(storageKey)){ alert('保存データがありません'); return; } if (!confirm('保存データを読み込みますか？現在の入力は上書きされます')) return; load(); render(); });
+  document.getElementById('printBtn').addEventListener('click', () => window.print());
+
+  // initial render
+  render();
+
+  // expose for debugging
+  window._piggy_enhanced = { denoms, render };
+})();
+</script>
+</body>
+</html>
